@@ -19,9 +19,6 @@ function App() {
   const [questionAnswers, setQuestionAnswers] = useState({}); // Store text answers for each question
   const [practiceSession, setPracticeSession] = useState(null);
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
-  const [isRecording, setIsRecording] = useState(false);
-  const [recordingType, setRecordingType] = useState(null); // 'teacher' or 'child'
-  const [voiceSamples, setVoiceSamples] = useState({ teacher: null, child: null });
   const [isPlaying, setIsPlaying] = useState(false);
   const [playingType, setPlayingType] = useState(null); // 'question' or 'answer'
   const [newQuestionText, setNewQuestionText] = useState('');
@@ -31,9 +28,8 @@ function App() {
   const [editingAnswer, setEditingAnswer] = useState(false);
   const [trainingMode, setTrainingMode] = useState(false); // New training/quiz mode
   const [autoPlay, setAutoPlay] = useState(false);
+  const [availableVoices, setAvailableVoices] = useState([]);
 
-  const mediaRecorderRef = useRef(null);
-  const audioChunksRef = useRef([]);
   const speechSynthRef = useRef(null);
 
   // Fetch questions on component mount
