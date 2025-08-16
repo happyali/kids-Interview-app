@@ -50,7 +50,7 @@ class KindergartenAPITester:
                     except Exception as e:
                         print(f"   ⚠️  Could not validate count: {e}")
                 
-                return True, response.json() if response.content else {}
+                return True, response.json() if response.content and response.headers.get('content-type', '').startswith('application/json') else {}
             else:
                 print(f"❌ Failed - Expected {expected_status}, got {response.status_code}")
                 try:
