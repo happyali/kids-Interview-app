@@ -51,6 +51,7 @@ function App() {
     try {
       const response = await axios.post(`${BACKEND_URL}/api/questions`, {
         text: newQuestionText,
+        category: "custom",
         type: newQuestionType
       });
       
