@@ -39,6 +39,18 @@ body {
   min-height: 100vh;
 }
 
+.training-bg {
+  background: linear-gradient(135deg, 
+    #4facfe 0%, 
+    #00f2fe 50%, 
+    #43e97b 100%
+  );
+  background-attachment: fixed;
+  background-size: 300% 300%;
+  animation: gradientShift 10s ease infinite;
+  min-height: 100vh;
+}
+
 @keyframes gradientShift {
   0% {
     background-position: 0% 50%;
@@ -102,8 +114,8 @@ body {
   }
 }
 
-/* Audio visualization */
-.audio-visualizer {
+/* Voice visualization */
+.voice-wave {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -111,22 +123,22 @@ body {
   height: 40px;
 }
 
-.audio-bar {
+.voice-bar {
   width: 4px;
   background: linear-gradient(to top, #3b82f6, #8b5cf6);
   border-radius: 2px;
-  animation: audioWave 1.5s ease-in-out infinite;
+  animation: voiceWave 1.2s ease-in-out infinite;
 }
 
-.audio-bar:nth-child(1) { animation-delay: 0s; height: 20px; }
-.audio-bar:nth-child(2) { animation-delay: 0.1s; height: 30px; }
-.audio-bar:nth-child(3) { animation-delay: 0.2s; height: 25px; }
-.audio-bar:nth-child(4) { animation-delay: 0.3s; height: 35px; }
-.audio-bar:nth-child(5) { animation-delay: 0.4s; height: 20px; }
+.voice-bar:nth-child(1) { animation-delay: 0s; height: 15px; }
+.voice-bar:nth-child(2) { animation-delay: 0.1s; height: 25px; }
+.voice-bar:nth-child(3) { animation-delay: 0.2s; height: 20px; }
+.voice-bar:nth-child(4) { animation-delay: 0.3s; height: 30px; }
+.voice-bar:nth-child(5) { animation-delay: 0.4s; height: 18px; }
 
-@keyframes audioWave {
+@keyframes voiceWave {
   0%, 100% {
-    transform: scaleY(0.3);
+    transform: scaleY(0.4);
   }
   50% {
     transform: scaleY(1);
@@ -235,6 +247,65 @@ body {
   box-shadow: 0 4px 15px rgba(59, 130, 246, 0.3);
 }
 
+/* Speech synthesis button effects */
+.speaking-button {
+  animation: speaking 2s ease-in-out infinite;
+}
+
+@keyframes speaking {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7);
+  }
+  50% {
+    transform: scale(1.05);
+    box-shadow: 0 0 0 15px rgba(34, 197, 94, 0);
+  }
+}
+
+/* Training mode specific styles */
+.training-card {
+  background: rgba(255, 255, 255, 0.98);
+  backdrop-filter: blur(20px);
+  border-radius: 25px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  box-shadow: 0 30px 60px rgba(0, 0, 0, 0.12);
+}
+
+.interactive-button {
+  position: relative;
+  overflow: hidden;
+}
+
+.interactive-button::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -100%;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.2), transparent);
+  transition: left 0.5s;
+}
+
+.interactive-button:hover::before {
+  left: 100%;
+}
+
+/* Answer input area */
+.answer-input-area {
+  background: rgba(255, 255, 255, 0.9);
+  border-radius: 15px;
+  padding: 20px;
+  border: 2px solid #e5e7eb;
+  transition: all 0.3s ease;
+}
+
+.answer-input-area:focus-within {
+  border-color: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.1);
+}
+
 /* Responsive design */
 @media (max-width: 768px) {
   .hero-bg h1 {
@@ -251,6 +322,10 @@ body {
   
   .ui-card {
     margin: 0.5rem 0;
+  }
+  
+  .training-card {
+    border-radius: 15px;
   }
 }
 
@@ -340,5 +415,67 @@ textarea:focus-visible {
   }
   100% {
     left: 100%;
+  }
+}
+
+/* Voice sample setup */
+.voice-setup-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2rem;
+}
+
+@media (max-width: 768px) {
+  .voice-setup-grid {
+    grid-template-columns: 1fr;
+    gap: 1rem;
+  }
+}
+
+/* Checkbox styling */
+input[type="checkbox"] {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border: 2px solid #d1d5db;
+  border-radius: 4px;
+  position: relative;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+input[type="checkbox"]:checked {
+  background-color: #10b981;
+  border-color: #10b981;
+}
+
+input[type="checkbox"]:checked::after {
+  content: '✓';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: white;
+  font-size: 14px;
+  font-weight: bold;
+}
+
+input[type="checkbox"]:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Auto-play indicator */
+.auto-play-indicator {
+  background: linear-gradient(45deg, #10b981, #059669);
+  animation: pulse 2s infinite;
+}
+
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.7;
   }
 }

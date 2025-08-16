@@ -8,7 +8,7 @@ import { Input } from './components/ui/input';
 import { Textarea } from './components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from './components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/ui/select';
-import { Mic, MicOff, Play, Pause, RotateCcw, Plus, Trash2, Star, Users, BookOpen } from 'lucide-react';
+import { Mic, MicOff, Play, Pause, RotateCcw, Plus, Trash2, Star, Users, BookOpen, Volume2, Edit, Save, CheckCircle } from 'lucide-react';
 import axios from 'axios';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://localhost:8001';
@@ -16,25 +16,43 @@ const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://localhost:8001'
 function App() {
   const [questions, setQuestions] = useState([]);
   const [selectedQuestions, setSelectedQuestions] = useState([]);
+  const [questionAnswers, setQuestionAnswers] = useState({}); // Store text answers for each question
   const [practiceSession, setPracticeSession] = useState(null);
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [isRecording, setIsRecording] = useState(false);
-  const [recordingType, setRecordingType] = useState(null); // 'question' or 'answer'
-  const [audioData, setAudioData] = useState({});
+  const [recordingType, setRecordingType] = useState(null); // 'teacher' or 'child'
+  const [voiceSamples, setVoiceSamples] = useState({ teacher: null, child: null });
   const [isPlaying, setIsPlaying] = useState(false);
-  const [playingAudioId, setPlayingAudioId] = useState(null);
+  const [playingType, setPlayingType] = useState(null); // 'question' or 'answer'
   const [newQuestionText, setNewQuestionText] = useState('');
   const [newQuestionType, setNewQuestionType] = useState('personal');
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [currentAnswer, setCurrentAnswer] = useState('');
+  const [editingAnswer, setEditingAnswer] = useState(false);
+  const [trainingMode, setTrainingMode] = useState(false); // New training/quiz mode
+  const [autoPlay, setAutoPlay] = useState(false);
 
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
-  const audioPlayerRef = useRef(null);
+  const speechSynthRef = useRef(null);
 
   // Fetch questions on component mount
   useEffect(() => {
     fetchQuestions();
+    loadVoiceSamples();
   }, []);
+
+  // Load saved voice samples from localStorage
+  const loadVoiceSamples = () => {
+    const savedTeacher = localStorage.getItem('teacherVoiceSample');
+    const savedChild = localStorage.getItem('childVoiceSample');
+    if (savedTeacher && savedChild) {
+      setVoiceSamples({
+        teacher: savedTeacher,
+        child: savedChild
+      });
+    }
+  };
 
   const fetchQuestions = async () => {
     try {
@@ -69,6 +87,10 @@ function App() {
       await axios.delete(`${BACKEND_URL}/api/questions/${questionId}`);
       setQuestions(questions.filter(q => q.id !== questionId));
       setSelectedQuestions(selectedQuestions.filter(id => id !== questionId));
+      // Remove answer for deleted question
+      const newAnswers = { ...questionAnswers };
+      delete newAnswers[questionId];
+      setQuestionAnswers(newAnswers);
     } catch (error) {
       console.error('Error deleting question:', error);
     }
@@ -77,31 +99,17 @@ function App() {
   const toggleQuestionSelection = (questionId) => {
     if (selectedQuestions.includes(questionId)) {
       setSelectedQuestions(selectedQuestions.filter(id => id !== questionId));
+      // Remove answer when deselecting question
+      const newAnswers = { ...questionAnswers };
+      delete newAnswers[questionId];
+      setQuestionAnswers(newAnswers);
     } else if (selectedQuestions.length < 15) {
       setSelectedQuestions([...selectedQuestions, questionId]);
     }
   };
 
-  const startPracticeSession = async () => {
-    if (selectedQuestions.length !== 15) {
-      alert('Please select exactly 15 questions for practice.');
-      return;
-    }
-
-    try {
-      const response = await axios.post(`${BACKEND_URL}/api/practice-session`, {
-        selected_questions: selectedQuestions
-      });
-      
-      setPracticeSession(response.data);
-      setCurrentQuestionIndex(0);
-      setAudioData({});
-    } catch (error) {
-      console.error('Error creating practice session:', error);
-    }
-  };
-
-  const startRecording = async (type) => {
+  // Record voice samples (one-time for teacher and child)
+  const startVoiceRecording = async (type) => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const mediaRecorder = new MediaRecorder(stream);
@@ -116,18 +124,13 @@ function App() {
         const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/wav' });
         const reader = new FileReader();
         reader.onload = () => {
-          const base64Audio = reader.result.split(',')[1];
-          const currentQuestion = questions.find(q => q.id === selectedQuestions[currentQuestionIndex]);
-          const audioKey = `${currentQuestion.id}_${type}`;
-          
-          setAudioData(prev => ({
+          const base64Audio = reader.result;
+          setVoiceSamples(prev => ({
             ...prev,
-            [audioKey]: {
-              blob: audioBlob,
-              base64: base64Audio,
-              url: URL.createObjectURL(audioBlob)
-            }
+            [type]: base64Audio
           }));
+          // Save to localStorage
+          localStorage.setItem(`${type}VoiceSample`, base64Audio);
         };
         reader.readAsDataURL(audioBlob);
 
@@ -152,59 +155,151 @@ function App() {
     }
   };
 
-  const playAudio = (audioKey) => {
-    if (audioData[audioKey]) {
-      if (audioPlayerRef.current) {
-        audioPlayerRef.current.pause();
+  // Text-to-Speech functionality
+  const speakText = (text, voiceType) => {
+    if ('speechSynthesis' in window) {
+      // Stop any ongoing speech
+      window.speechSynthesis.cancel();
+      
+      const utterance = new SpeechSynthesisUtterance(text);
+      
+      // Configure voice based on type
+      const voices = window.speechSynthesis.getVoices();
+      if (voiceType === 'teacher') {
+        // Use a more mature/adult voice for teacher
+        const adultVoice = voices.find(voice => 
+          voice.name.includes('Female') || voice.name.includes('Woman') || voice.gender === 'female'
+        ) || voices.find(voice => !voice.name.includes('Child'));
+        if (adultVoice) utterance.voice = adultVoice;
+        utterance.pitch = 1.0;
+        utterance.rate = 0.9;
+      } else {
+        // Use a higher pitch for child voice
+        const childVoice = voices.find(voice => 
+          voice.name.includes('Child') || voice.name.includes('Kid')
+        ) || voices[0];
+        if (childVoice) utterance.voice = childVoice;
+        utterance.pitch = 1.4;
+        utterance.rate = 1.0;
       }
 
-      const audio = new Audio(audioData[audioKey].url);
-      audioPlayerRef.current = audio;
-      
-      audio.onplay = () => {
+      utterance.onstart = () => {
         setIsPlaying(true);
-        setPlayingAudioId(audioKey);
-      };
-      
-      audio.onended = () => {
-        setIsPlaying(false);
-        setPlayingAudioId(null);
-      };
-      
-      audio.onpause = () => {
-        setIsPlaying(false);
-        setPlayingAudioId(null);
+        setPlayingType(voiceType);
       };
 
-      audio.play().catch(error => {
-        console.error('Error playing audio:', error);
-      });
+      utterance.onend = () => {
+        setIsPlaying(false);
+        setPlayingType(null);
+        
+        // Auto-play answer after question in training mode
+        if (voiceType === 'question' && autoPlay && trainingMode) {
+          const currentQuestion = questions.find(q => q.id === selectedQuestions[currentQuestionIndex]);
+          const answer = questionAnswers[currentQuestion?.id];
+          if (answer && answer.trim()) {
+            setTimeout(() => speakText(answer, 'answer'), 1000);
+          }
+        }
+      };
+
+      utterance.onerror = () => {
+        setIsPlaying(false);
+        setPlayingType(null);
+      };
+
+      speechSynthRef.current = utterance;
+      window.speechSynthesis.speak(utterance);
+    } else {
+      alert('Text-to-speech is not supported in your browser.');
     }
   };
 
-  const pauseAudio = () => {
-    if (audioPlayerRef.current) {
-      audioPlayerRef.current.pause();
+  const stopSpeaking = () => {
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      setIsPlaying(false);
+      setPlayingType(null);
     }
+  };
+
+  const handleAnswerChange = (questionId, answer) => {
+    setQuestionAnswers(prev => ({
+      ...prev,
+      [questionId]: answer
+    }));
+  };
+
+  const saveCurrentAnswer = () => {
+    const currentQuestion = questions.find(q => q.id === selectedQuestions[currentQuestionIndex]);
+    if (currentQuestion) {
+      handleAnswerChange(currentQuestion.id, currentAnswer);
+      setEditingAnswer(false);
+    }
+  };
+
+  const startPracticeSession = () => {
+    if (selectedQuestions.length !== 15) {
+      alert('Please select exactly 15 questions for practice.');
+      return;
+    }
+
+    // Check if all selected questions have answers
+    const unansweredQuestions = selectedQuestions.filter(qId => 
+      !questionAnswers[qId] || !questionAnswers[qId].trim()
+    );
+
+    if (unansweredQuestions.length > 0) {
+      alert(`Please provide answers for all ${selectedQuestions.length} selected questions before starting practice.`);
+      return;
+    }
+
+    setPracticeSession({ id: Date.now(), selected_questions: selectedQuestions });
+    setCurrentQuestionIndex(0);
+    setTrainingMode(false);
+  };
+
+  const startTrainingMode = () => {
+    if (selectedQuestions.length !== 15) {
+      alert('Please select exactly 15 questions for training.');
+      return;
+    }
+
+    // Check if all selected questions have answers
+    const unansweredQuestions = selectedQuestions.filter(qId => 
+      !questionAnswers[qId] || !questionAnswers[qId].trim()
+    );
+
+    if (unansweredQuestions.length > 0) {
+      alert(`Please provide answers for all ${selectedQuestions.length} selected questions before starting training.`);
+      return;
+    }
+
+    setPracticeSession({ id: Date.now(), selected_questions: selectedQuestions });
+    setCurrentQuestionIndex(0);
+    setTrainingMode(true);
+    setAutoPlay(true);
   };
 
   const nextQuestion = () => {
     if (currentQuestionIndex < selectedQuestions.length - 1) {
       setCurrentQuestionIndex(currentQuestionIndex + 1);
+      stopSpeaking(); // Stop any ongoing speech
     }
   };
 
   const previousQuestion = () => {
     if (currentQuestionIndex > 0) {
       setCurrentQuestionIndex(currentQuestionIndex - 1);
+      stopSpeaking(); // Stop any ongoing speech
     }
   };
 
   const resetSession = () => {
     setPracticeSession(null);
     setCurrentQuestionIndex(0);
-    setAudioData({});
-    setSelectedQuestions([]);
+    setTrainingMode(false);
+    setAutoPlay(false);
+    stopSpeaking();
   };
 
   const getQuestionsByCategory = (category) => {
@@ -214,7 +309,7 @@ function App() {
   const getQuestionTypeLabel = (type) => {
     const labels = {
       name: 'Name',
-      color: 'Colors',
+      color: 'Colors', 
       number: 'Numbers',
       shape: 'Shapes',
       general: 'General',
@@ -227,7 +322,7 @@ function App() {
     const colors = {
       name: 'bg-pink-100 text-pink-800',
       color: 'bg-red-100 text-red-800',
-      number: 'bg-blue-100 text-blue-800',
+      number: 'bg-blue-100 text-blue-800', 
       shape: 'bg-green-100 text-green-800',
       general: 'bg-purple-100 text-purple-800',
       personal: 'bg-orange-100 text-orange-800'
@@ -235,17 +330,188 @@ function App() {
     return colors[type] || 'bg-gray-100 text-gray-800';
   };
 
+  // Load voices when component mounts
+  useEffect(() => {
+    if ('speechSynthesis' in window) {
+      const loadVoices = () => {
+        window.speechSynthesis.getVoices();
+      };
+      loadVoices();
+      window.speechSynthesis.onvoiceschanged = loadVoices;
+    }
+  }, []);
+
+  // Set current answer when question changes in practice mode
+  useEffect(() => {
+    if (practiceSession && selectedQuestions.length > 0) {
+      const currentQuestion = questions.find(q => q.id === selectedQuestions[currentQuestionIndex]);
+      if (currentQuestion) {
+        setCurrentAnswer(questionAnswers[currentQuestion.id] || '');
+      }
+    }
+  }, [currentQuestionIndex, practiceSession, selectedQuestions, questions, questionAnswers]);
+
   if (practiceSession) {
     const currentQuestion = questions.find(q => q.id === selectedQuestions[currentQuestionIndex]);
-    const questionAudioKey = `${currentQuestion?.id}_question`;
-    const answerAudioKey = `${currentQuestion?.id}_answer`;
+    const progress = ((currentQuestionIndex + 1) / selectedQuestions.length) * 100;
 
+    if (trainingMode) {
+      // Interactive Training Mode
+      return (
+        <div className="min-h-screen training-bg">
+          <div className="container mx-auto p-4">
+            {/* Header */}
+            <div className="text-center mb-8">
+              <h1 className="text-4xl font-bold text-white mb-2">🎓 Interactive Training</h1>
+              <p className="text-xl text-white/90">Question {currentQuestionIndex + 1} of {selectedQuestions.length}</p>
+            </div>
+
+            {/* Progress Bar */}
+            <div className="w-full bg-white/20 rounded-full h-3 mb-8">
+              <div 
+                className="bg-gradient-to-r from-green-400 to-blue-500 h-3 rounded-full transition-all duration-300"
+                style={{ width: `${progress}%` }}
+              ></div>
+            </div>
+
+            {/* Training Interface */}
+            <Card className="max-w-4xl mx-auto mb-8 shadow-2xl border-0">
+              <CardHeader className="bg-gradient-to-r from-green-400 to-blue-500 text-white rounded-t-lg">
+                <CardTitle className="text-2xl text-center flex items-center justify-center gap-2">
+                  <Volume2 className="w-8 h-8" />
+                  {currentQuestion?.text}
+                </CardTitle>
+                <Badge className={`w-fit mx-auto ${getQuestionTypeColor(currentQuestion?.type)}`}>
+                  {getQuestionTypeLabel(currentQuestion?.type)}
+                </Badge>
+              </CardHeader>
+              <CardContent className="p-8">
+                <div className="grid md:grid-cols-2 gap-8">
+                  {/* Question Audio */}
+                  <div className="space-y-4">
+                    <h3 className="text-lg font-semibold text-gray-700 flex items-center gap-2">
+                      <Users className="w-5 h-5" />
+                      Teacher Question
+                    </h3>
+                    <div className="p-4 bg-blue-50 rounded-lg">
+                      <p className="text-lg font-medium mb-4">"{currentQuestion?.text}"</p>
+                      <Button 
+                        onClick={() => playingType === 'question' && isPlaying ? stopSpeaking() : speakText(currentQuestion?.text, 'question')}
+                        className={`w-full ${playingType === 'question' && isPlaying ? 'bg-red-500 hover:bg-red-600' : 'bg-blue-500 hover:bg-blue-600'} text-white`}
+                      >
+                        {playingType === 'question' && isPlaying ? (
+                          <>
+                            <Pause className="w-4 h-4 mr-2" />
+                            Stop Question
+                          </>
+                        ) : (
+                          <>
+                            <Volume2 className="w-4 h-4 mr-2" />
+                            Play Question
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Answer Audio */}
+                  <div className="space-y-4">
+                    <h3 className="text-lg font-semibold text-gray-700 flex items-center gap-2">
+                      <Star className="w-5 h-5" />
+                      Child Answer
+                    </h3>
+                    <div className="p-4 bg-green-50 rounded-lg">
+                      <p className="text-lg font-medium mb-4">"{questionAnswers[currentQuestion?.id] || 'No answer provided'}"</p>
+                      <Button 
+                        onClick={() => playingType === 'answer' && isPlaying ? stopSpeaking() : speakText(questionAnswers[currentQuestion?.id], 'answer')}
+                        className={`w-full ${playingType === 'answer' && isPlaying ? 'bg-red-500 hover:bg-red-600' : 'bg-green-500 hover:bg-green-600'} text-white`}
+                        disabled={!questionAnswers[currentQuestion?.id]?.trim()}
+                      >
+                        {playingType === 'answer' && isPlaying ? (
+                          <>
+                            <Pause className="w-4 h-4 mr-2" />
+                            Stop Answer
+                          </>
+                        ) : (
+                          <>
+                            <Volume2 className="w-4 h-4 mr-2" />
+                            Play Answer
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Auto-play controls */}
+                <div className="mt-6 text-center">
+                  <div className="flex items-center justify-center gap-4 mb-4">
+                    <label className="flex items-center gap-2">
+                      <input 
+                        type="checkbox" 
+                        checked={autoPlay}
+                        onChange={(e) => setAutoPlay(e.target.checked)}
+                        className="w-4 h-4"
+                      />
+                      <span>Auto-play Answer after Question</span>
+                    </label>
+                  </div>
+                  
+                  <Button 
+                    onClick={() => {
+                      speakText(currentQuestion?.text, 'question');
+                    }}
+                    className="bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600 text-white px-8 py-3"
+                    disabled={isPlaying}
+                  >
+                    <Play className="w-4 h-4 mr-2" />
+                    Start Interactive Practice  
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Navigation */}
+            <div className="flex justify-center gap-4 mb-8">
+              <Button 
+                onClick={previousQuestion}
+                disabled={currentQuestionIndex === 0}
+                variant="outline"
+                className="bg-white/90 hover:bg-white"
+              >
+                Previous
+              </Button>
+              <Button 
+                onClick={nextQuestion}
+                disabled={currentQuestionIndex === selectedQuestions.length - 1}
+                className="bg-gradient-to-r from-orange-500 to-yellow-500 hover:from-orange-600 hover:to-yellow-600 text-white"
+              >
+                Next
+              </Button>
+            </div>
+
+            {/* End Training */}
+            <div className="text-center">
+              <Button 
+                onClick={resetSession}
+                variant="outline"
+                className="bg-white/90 hover:bg-white"
+              >
+                End Training Session
+              </Button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // Regular Practice Mode (for editing answers)
     return (
       <div className="min-h-screen practice-session-bg">
         <div className="container mx-auto p-4">
           {/* Header */}
           <div className="text-center mb-8">
-            <h1 className="text-4xl font-bold text-white mb-2">Interview Practice</h1>
+            <h1 className="text-4xl font-bold text-white mb-2">📝 Practice Setup</h1>
             <p className="text-xl text-white/90">Question {currentQuestionIndex + 1} of {selectedQuestions.length}</p>
           </div>
 
@@ -253,11 +519,11 @@ function App() {
           <div className="w-full bg-white/20 rounded-full h-3 mb-8">
             <div 
               className="bg-gradient-to-r from-yellow-400 to-orange-500 h-3 rounded-full transition-all duration-300"
-              style={{ width: `${((currentQuestionIndex + 1) / selectedQuestions.length) * 100}%` }}
+              style={{ width: `${progress}%` }}
             ></div>
           </div>
 
-          {/* Current Question Card */}
+          {/* Question and Answer Setup */}
           <Card className="max-w-4xl mx-auto mb-8 shadow-2xl border-0">
             <CardHeader className="bg-gradient-to-r from-purple-400 to-pink-400 text-white rounded-t-lg">
               <CardTitle className="text-2xl text-center flex items-center justify-center gap-2">
@@ -269,107 +535,72 @@ function App() {
               </Badge>
             </CardHeader>
             <CardContent className="p-8">
-              <div className="grid md:grid-cols-2 gap-8">
-                {/* Teacher Question Recording */}
-                <div className="space-y-4">
-                  <h3 className="text-lg font-semibold text-gray-700 flex items-center gap-2">
-                    <Users className="w-5 h-5" />
-                    Teacher Question
-                  </h3>
-                  <div className="flex flex-col gap-3">
-                    {!isRecording || recordingType !== 'question' ? (
-                      <Button 
-                        onClick={() => startRecording('question')}
-                        className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white"
-                        disabled={isRecording}
-                      >
-                        <Mic className="w-4 h-4 mr-2" />
-                        Record Question
-                      </Button>
-                    ) : (
-                      <Button 
-                        onClick={stopRecording}
-                        className="bg-gradient-to-r from-red-500 to-red-600 hover:from-red-600 hover:to-red-700 text-white animate-pulse"
-                      >
-                        <MicOff className="w-4 h-4 mr-2" />
-                        Stop Recording
-                      </Button>
-                    )}
-                    
-                    {audioData[questionAudioKey] && (
-                      <div className="flex gap-2">
-                        <Button
-                          onClick={() => playingAudioId === questionAudioKey && isPlaying ? pauseAudio() : playAudio(questionAudioKey)}
-                          variant="outline"
-                          className="flex-1"
-                        >
-                          {playingAudioId === questionAudioKey && isPlaying ? 
-                            <Pause className="w-4 h-4 mr-2" /> : 
-                            <Play className="w-4 h-4 mr-2" />
-                          }
-                          {playingAudioId === questionAudioKey && isPlaying ? 'Pause' : 'Play'}
-                        </Button>
-                        <Button
-                          onClick={() => startRecording('question')}
-                          variant="outline"
-                          size="icon"
-                        >
-                          <RotateCcw className="w-4 h-4" />
-                        </Button>
-                      </div>
-                    )}
+              <div className="space-y-6">
+                <div>
+                  <h3 className="text-lg font-semibold text-gray-700 mb-3">Question</h3>
+                  <div className="p-4 bg-blue-50 rounded-lg">
+                    <p className="text-lg">{currentQuestion?.text}</p>
                   </div>
                 </div>
 
-                {/* Child Answer Recording */}
-                <div className="space-y-4">
-                  <h3 className="text-lg font-semibold text-gray-700 flex items-center gap-2">
-                    <Star className="w-5 h-5" />
-                    Child Answer
-                  </h3>
-                  <div className="flex flex-col gap-3">
-                    {!isRecording || recordingType !== 'answer' ? (
+                <div>
+                  <div className="flex items-center justify-between mb-3">
+                    <h3 className="text-lg font-semibold text-gray-700">Child's Answer</h3>
+                    {!editingAnswer && (
                       <Button 
-                        onClick={() => startRecording('answer')}
-                        className="bg-gradient-to-r from-green-500 to-green-600 hover:from-green-600 hover:to-green-700 text-white"
-                        disabled={isRecording}
+                        onClick={() => {
+                          setEditingAnswer(true);
+                          setCurrentAnswer(questionAnswers[currentQuestion?.id] || '');
+                        }}
+                        variant="outline"
+                        size="sm"
                       >
-                        <Mic className="w-4 h-4 mr-2" />
-                        Record Answer
+                        <Edit className="w-4 h-4 mr-2" />
+                        Edit Answer
                       </Button>
-                    ) : (
-                      <Button 
-                        onClick={stopRecording}
-                        className="bg-gradient-to-r from-red-500 to-red-600 hover:from-red-600 hover:to-red-700 text-white animate-pulse"
-                      >
-                        <MicOff className="w-4 h-4 mr-2" />
-                        Stop Recording
-                      </Button>
-                    )}
-                    
-                    {audioData[answerAudioKey] && (
-                      <div className="flex gap-2">
-                        <Button
-                          onClick={() => playingAudioId === answerAudioKey && isPlaying ? pauseAudio() : playAudio(answerAudioKey)}
-                          variant="outline"
-                          className="flex-1"
-                        >
-                          {playingAudioId === answerAudioKey && isPlaying ? 
-                            <Pause className="w-4 h-4 mr-2" /> : 
-                            <Play className="w-4 h-4 mr-2" />
-                          }
-                          {playingAudioId === answerAudioKey && isPlaying ? 'Pause' : 'Play'}
-                        </Button>
-                        <Button
-                          onClick={() => startRecording('answer')}
-                          variant="outline"
-                          size="icon"
-                        >
-                          <RotateCcw className="w-4 h-4" />
-                        </Button>
-                      </div>
                     )}
                   </div>
+                  
+                  {editingAnswer ? (
+                    <div className="space-y-3">
+                      <Textarea
+                        value={currentAnswer}
+                        onChange={(e) => setCurrentAnswer(e.target.value)}
+                        placeholder="Type the child's answer here..."
+                        rows={4}
+                        className="w-full"
+                      />
+                      <div className="flex gap-2">
+                        <Button 
+                          onClick={saveCurrentAnswer}
+                          className="bg-green-500 hover:bg-green-600 text-white"
+                        >
+                          <Save className="w-4 h-4 mr-2" />
+                          Save Answer
+                        </Button>
+                        <Button 
+                          onClick={() => {
+                            setEditingAnswer(false);
+                            setCurrentAnswer(questionAnswers[currentQuestion?.id] || '');
+                          }}
+                          variant="outline"
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="p-4 bg-green-50 rounded-lg min-h-[100px] flex items-center">
+                      {questionAnswers[currentQuestion?.id] ? (
+                        <div className="flex items-start gap-3 w-full">
+                          <CheckCircle className="w-5 h-5 text-green-600 mt-1 flex-shrink-0" />
+                          <p className="text-lg">{questionAnswers[currentQuestion?.id]}</p>
+                        </div>
+                      ) : (
+                        <p className="text-gray-500 italic">No answer provided yet. Click 'Edit Answer' to add one.</p>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             </CardContent>
@@ -394,14 +625,22 @@ function App() {
             </Button>
           </div>
 
-          {/* End Session */}
-          <div className="text-center">
+          {/* Action Buttons */}
+          <div className="flex justify-center gap-4 mb-8">
+            <Button 
+              onClick={startTrainingMode}
+              className="bg-gradient-to-r from-green-500 to-blue-500 hover:from-green-600 hover:to-blue-600 text-white px-8 py-3"
+              disabled={selectedQuestions.some(qId => !questionAnswers[qId]?.trim())}
+            >
+              <Play className="w-4 h-4 mr-2" />
+              Start Interactive Training
+            </Button>
             <Button 
               onClick={resetSession}
               variant="outline"
               className="bg-white/90 hover:bg-white"
             >
-              End Practice Session
+              Back to Question Selection
             </Button>
           </div>
         </div>
@@ -419,7 +658,7 @@ function App() {
               Kindergarten Interview Prep
             </h1>
             <p className="text-2xl text-white/90 mb-8 drop-shadow">
-              Help your child prepare for school admission interviews with interactive practice sessions
+              Interactive voice training to help your child prepare for school admission interviews
             </p>
             <div className="flex justify-center">
               <img 
@@ -431,10 +670,92 @@ function App() {
           </div>
         </div>
 
+        {/* Voice Setup Section */}
+        {(!voiceSamples.teacher || !voiceSamples.child) && (
+          <Card className="max-w-4xl mx-auto mb-8 shadow-2xl border-0">
+            <CardHeader className="bg-gradient-to-r from-indigo-400 to-purple-400 text-white">
+              <CardTitle className="text-2xl text-center">🎤 Voice Setup (One-Time Setup)</CardTitle>
+            </CardHeader>
+            <CardContent className="p-6">
+              <div className="grid md:grid-cols-2 gap-6">
+                <div className="space-y-4">
+                  <h3 className="font-semibold">Teacher Voice Sample</h3>
+                  <p className="text-sm text-gray-600">Record a sample of the parent/teacher voice</p>
+                  {!voiceSamples.teacher ? (
+                    <Button 
+                      onClick={() => isRecording && recordingType === 'teacher' ? stopRecording() : startVoiceRecording('teacher')}
+                      className={`w-full ${isRecording && recordingType === 'teacher' ? 'bg-red-500 hover:bg-red-600' : 'bg-blue-500 hover:bg-blue-600'} text-white`}
+                    >
+                      {isRecording && recordingType === 'teacher' ? (
+                        <>
+                          <MicOff className="w-4 h-4 mr-2" />
+                          Stop Recording
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="w-4 h-4 mr-2" />
+                          Record Teacher Voice
+                        </>
+                      )}
+                    </Button>
+                  ) : (
+                    <div className="flex items-center gap-2 p-3 bg-green-50 rounded-lg">
+                      <CheckCircle className="w-5 h-5 text-green-600" />
+                      <span className="text-green-700">Teacher voice recorded!</span>
+                      <Button 
+                        onClick={() => startVoiceRecording('teacher')}
+                        variant="outline"
+                        size="sm"
+                      >
+                        <RotateCcw className="w-4 h-4" />
+                      </Button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-4">
+                  <h3 className="font-semibold">Child Voice Sample</h3>
+                  <p className="text-sm text-gray-600">Record a sample of the child's voice</p>
+                  {!voiceSamples.child ? (
+                    <Button 
+                      onClick={() => isRecording && recordingType === 'child' ? stopRecording() : startVoiceRecording('child')}
+                      className={`w-full ${isRecording && recordingType === 'child' ? 'bg-red-500 hover:bg-red-600' : 'bg-green-500 hover:bg-green-600'} text-white`}
+                    >
+                      {isRecording && recordingType === 'child' ? (
+                        <>
+                          <MicOff className="w-4 h-4 mr-2" />
+                          Stop Recording
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="w-4 h-4 mr-2" />
+                          Record Child Voice
+                        </>
+                      )}
+                    </Button>
+                  ) : (
+                    <div className="flex items-center gap-2 p-3 bg-green-50 rounded-lg">
+                      <CheckCircle className="w-5 h-5 text-green-600" />
+                      <span className="text-green-700">Child voice recorded!</span>
+                      <Button 
+                        onClick={() => startVoiceRecording('child')}
+                        variant="outline"
+                        size="sm"
+                      >
+                        <RotateCcw className="w-4 h-4" />
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
         {/* Main Content */}
         <Tabs defaultValue="select" className="max-w-6xl mx-auto">
           <TabsList className="grid w-full grid-cols-2 mb-8 bg-white/90">
-            <TabsTrigger value="select" className="text-lg py-3">Select Questions</TabsTrigger>
+            <TabsTrigger value="select" className="text-lg py-3">Select Questions & Answers</TabsTrigger>
             <TabsTrigger value="manage" className="text-lg py-3">Manage Questions</TabsTrigger>
           </TabsList>
 
@@ -443,7 +764,7 @@ function App() {
             <Card className="shadow-2xl border-0">
               <CardHeader className="bg-gradient-to-r from-blue-400 to-purple-400 text-white">
                 <CardTitle className="text-2xl text-center">
-                  Choose 15 Questions for Practice ({selectedQuestions.length}/15)
+                  Choose 15 Questions & Provide Answers ({selectedQuestions.length}/15)
                 </CardTitle>
               </CardHeader>
               <CardContent className="p-6">
@@ -454,26 +775,46 @@ function App() {
                     {getQuestionsByCategory('basic').map(question => (
                       <div 
                         key={question.id}
-                        className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${
+                        className={`p-4 rounded-lg border-2 transition-all ${
                           selectedQuestions.includes(question.id) 
                             ? 'border-green-500 bg-green-50' 
                             : 'border-gray-200 bg-white hover:border-blue-300 hover:bg-blue-50'
                         }`}
-                        onClick={() => toggleQuestionSelection(question.id)}
                       >
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <p className="font-medium text-gray-800">{question.text}</p>
-                            <Badge className={`mt-2 ${getQuestionTypeColor(question.type)}`}>
-                              {getQuestionTypeLabel(question.type)}
-                            </Badge>
-                          </div>
-                          {selectedQuestions.includes(question.id) && (
-                            <div className="w-6 h-6 bg-green-500 rounded-full flex items-center justify-center">
-                              <div className="w-2 h-2 bg-white rounded-full"></div>
+                        <div className="flex items-start justify-between mb-3">
+                          <div className="flex-1">
+                            <div className="flex items-center gap-3">
+                              <input
+                                type="checkbox"
+                                checked={selectedQuestions.includes(question.id)}
+                                onChange={() => toggleQuestionSelection(question.id)}
+                                disabled={!selectedQuestions.includes(question.id) && selectedQuestions.length >= 15}
+                                className="w-5 h-5"
+                              />
+                              <div>
+                                <p className="font-medium text-gray-800">{question.text}</p>
+                                <Badge className={`mt-1 ${getQuestionTypeColor(question.type)}`}>
+                                  {getQuestionTypeLabel(question.type)}
+                                </Badge>
+                              </div>
                             </div>
-                          )}
+                          </div>
                         </div>
+                        
+                        {selectedQuestions.includes(question.id) && (
+                          <div className="mt-3 pt-3 border-t border-gray-200">
+                            <label className="block text-sm font-medium text-gray-700 mb-2">
+                              Expected Answer:
+                            </label>
+                            <Textarea
+                              value={questionAnswers[question.id] || ''}
+                              onChange={(e) => handleAnswerChange(question.id, e.target.value)}
+                              placeholder="Type the expected answer for this question..."
+                              rows={2}
+                              className="w-full"
+                            />
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -487,47 +828,88 @@ function App() {
                       {getQuestionsByCategory('custom').map(question => (
                         <div 
                           key={question.id}
-                          className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${
+                          className={`p-4 rounded-lg border-2 transition-all ${
                             selectedQuestions.includes(question.id) 
                               ? 'border-green-500 bg-green-50' 
                               : 'border-gray-200 bg-white hover:border-blue-300 hover:bg-blue-50'
                           }`}
-                          onClick={() => toggleQuestionSelection(question.id)}
                         >
-                          <div className="flex items-center justify-between">
-                            <div>
-                              <p className="font-medium text-gray-800">{question.text}</p>
-                              <Badge className={`mt-2 ${getQuestionTypeColor(question.type)}`}>
-                                {getQuestionTypeLabel(question.type)}
-                              </Badge>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              {selectedQuestions.includes(question.id) && (
-                                <div className="w-6 h-6 bg-green-500 rounded-full flex items-center justify-center">
-                                  <div className="w-2 h-2 bg-white rounded-full"></div>
+                          <div className="flex items-start justify-between mb-3">
+                            <div className="flex-1">
+                              <div className="flex items-center gap-3">
+                                <input
+                                  type="checkbox"
+                                  checked={selectedQuestions.includes(question.id)}
+                                  onChange={() => toggleQuestionSelection(question.id)}
+                                  disabled={!selectedQuestions.includes(question.id) && selectedQuestions.length >= 15}
+                                  className="w-5 h-5"
+                                />
+                                <div>
+                                  <p className="font-medium text-gray-800">{question.text}</p>
+                                  <Badge className={`mt-1 ${getQuestionTypeColor(question.type)}`}>
+                                    {getQuestionTypeLabel(question.type)}
+                                  </Badge>
                                 </div>
-                              )}
+                              </div>
                             </div>
+                            <Button
+                              onClick={() => deleteQuestion(question.id)}
+                              variant="outline"
+                              size="sm"
+                              className="text-red-600 hover:text-red-700 hover:bg-red-50"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </Button>
                           </div>
+                          
+                          {selectedQuestions.includes(question.id) && (
+                            <div className="mt-3 pt-3 border-t border-gray-200">
+                              <label className="block text-sm font-medium text-gray-700 mb-2">
+                                Expected Answer:
+                              </label>
+                              <Textarea
+                                value={questionAnswers[question.id] || ''}
+                                onChange={(e) => handleAnswerChange(question.id, e.target.value)}
+                                placeholder="Type the expected answer for this question..."
+                                rows={2}
+                                className="w-full"
+                              />
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>
                   </div>
                 )}
 
-                {/* Start Practice Button */}
-                <div className="text-center pt-6 border-t">
-                  <Button 
-                    onClick={startPracticeSession}
-                    disabled={selectedQuestions.length !== 15}
-                    className="bg-gradient-to-r from-green-500 to-blue-500 hover:from-green-600 hover:to-blue-600 text-white text-xl px-8 py-4"
-                    size="lg"
-                  >
-                    Start Practice Session
-                  </Button>
+                {/* Start Buttons */}
+                <div className="text-center pt-6 border-t space-y-4">
+                  <div className="flex flex-col sm:flex-row gap-4 justify-center">
+                    <Button 
+                      onClick={startPracticeSession}
+                      disabled={selectedQuestions.length !== 15 || selectedQuestions.some(qId => !questionAnswers[qId]?.trim())}
+                      className="bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600 text-white text-lg px-8 py-4"
+                      size="lg"
+                    >
+                      📝 Setup Practice Session
+                    </Button>
+                    <Button 
+                      onClick={startTrainingMode}
+                      disabled={selectedQuestions.length !== 15 || selectedQuestions.some(qId => !questionAnswers[qId]?.trim())}
+                      className="bg-gradient-to-r from-green-500 to-blue-500 hover:from-green-600 hover:to-blue-600 text-white text-lg px-8 py-4"
+                      size="lg"
+                    >
+                      🎓 Start Interactive Training
+                    </Button>
+                  </div>
                   {selectedQuestions.length !== 15 && (
-                    <p className="text-sm text-gray-500 mt-2">
-                      Please select exactly 15 questions to start practice
+                    <p className="text-sm text-gray-500">
+                      Please select exactly 15 questions to continue
+                    </p>
+                  )}
+                  {selectedQuestions.length === 15 && selectedQuestions.some(qId => !questionAnswers[qId]?.trim()) && (
+                    <p className="text-sm text-orange-600">
+                      Please provide answers for all selected questions before starting
                     </p>
                   )}
                 </div>
