@@ -136,6 +136,7 @@ class KindergartenAPITester:
         """Test creating a custom question"""
         test_question = {
             "text": f"Test question created at {datetime.now().strftime('%H:%M:%S')}",
+            "category": "custom",
             "type": "personal"
         }
         
